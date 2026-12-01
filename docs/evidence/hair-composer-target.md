@@ -1,6 +1,7 @@
 # Hair coverage follows the draw target
 
-Source candidate, 2026-12-01. Native GPU acceptance remains open.
+Source-review candidate, 2026-12-01. The original fix has a native GPU pass;
+the later integration merge has separate source evidence below.
 
 ## Exact source and scope
 
@@ -60,14 +61,38 @@ this choice.
 ## Checks run
 
 - The five original target/cache assertions failed against the unchanged base.
-- The focused CPU suite now passes 25 tests: six target-selection tests,
+- The original fix passes 25 focused CPU tests: six target-selection tests,
   three existing hairline tests and 16 existing pigment tests.
+- After merging current integration, the same 25 tests and nine upstream
+  independent facial-color tests pass: 34 tests, zero skips.
 - Eight materials over 11 stable renders issue 11 shared sample reads rather
   than 88, with no material-version changes after their first correct choice.
 - Full TypeScript checking, focused Biome checking and the source build pass.
 - No browser, audio, heavy-slot job, asset build or publication was run.
 
-## Native qualification still required
+## Native result and integration boundary
+
+The owning operator reports that all 23 tests in the hair browser file passed
+in headful Chrome-for-Testing on Metal, with zero skips, at exactly
+`e8cbd11c5db609b63f1d27cf464bff3ec2b52eec`. This lane did not launch that
+browser. The result qualifies that original revision's hair test file, not the
+whole package suite or a particular consumer image.
+
+The source-review branch then normally merged fetched integration
+`d7e3659f30cd92410d2b8cc205518e8b3a82a01f`. The merge commit is
+`53922d57942ac76031409b5ff5ebbc414ee66741`, with the original fix and that
+integration tip as its two parents. It was not rebased or force-pushed.
+
+There was one conflict within `Humanoid.tsx`'s facial `HairMesh`: upstream's
+new `facialHairColour(recipe, facial.topology.id)` is retained; only the
+obsolete `multisampled` prop is removed. No conflict occurred outside the hair
+wiring, and no equivalent draw-target selection fix was present upstream.
+Relative to integration, the source-review branch still changes only the two
+hair source files, the two targeted test files and this note. The 34-test CPU
+pass, full typecheck, focused lint and source build apply to the merged code.
+The 23-test native result must not be attributed to that later merge.
+
+## Remaining native and release gates
 
 `tests/browser/hair.test.ts` adds an always-running comparison of automatic
 hard cut-outs on a zero-sample target against an explicitly hard-cut reference.
@@ -82,7 +107,7 @@ pnpm exec vitest run --project browser tests/browser/hair.test.ts
 ```
 
 Use `scripts/lib/browserRun.ts` and the owning operator's heavy-slot wrapper;
-do not start another browser or a competing hardware job. Hosted full
+do not start another browser or a competing hardware job. On the merged revision, full
 `pnpm verify`, canonical-hardware browser results and a real composited-figure
 comparison remain release gates. Compare the same dark hair, pose, distance,
 lighting and camera in a zero-sample composer and the multisampled path.
