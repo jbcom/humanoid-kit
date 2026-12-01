@@ -335,6 +335,40 @@ describe("hair cut-outs", () => {
     expect(partialPixels(on.mesh, 4)).toBeGreaterThan(10);
     off.material.dispose();
     on.material.dispose();
+    // A normal figure follows actual targets rather than a React-time canvas reading.
+    // Keep this inside the existing hardware-only coverage case, whose software
+    // capability skip is already classified by the canonical skip ledger.
+    const automatic = card({ map: RAMP });
+    automatic.material.setMultisampled(null);
+    try {
+      expect(partialPixels(automatic.mesh, 4)).toBeGreaterThan(10);
+      expect(automatic.material.alphaToCoverage).toBe(true);
+      expect(partialPixels(automatic.mesh, 0)).toBe(0);
+      expect(automatic.material.alphaToCoverage).toBe(false);
+      const warmedPrograms = renderer.info.programs?.length;
+      expect(warmedPrograms).toBeGreaterThanOrEqual(2);
+      for (let pass = 0; pass < 3; pass++) {
+        expect(partialPixels(automatic.mesh, 4)).toBeGreaterThan(10);
+        expect(partialPixels(automatic.mesh, 0)).toBe(0);
+      }
+      expect(renderer.info.programs?.length).toBe(warmedPrograms);
+    } finally {
+      automatic.material.dispose();
+    }
+  });
+
+  it("automatically uses hard cut-outs on a composer target despite an antialiased canvas", () => {
+    const automatic = card({ map: RAMP });
+    automatic.material.setMultisampled(null);
+    const reference = card({ map: RAMP, multisampled: false });
+    try {
+      const pixels = render(automatic.mesh, { samples: 0 });
+      expect(automatic.material.alphaToCoverage).toBe(false);
+      expect(pixels).toEqual(render(reference.mesh, { samples: 0 }));
+    } finally {
+      automatic.material.dispose();
+      reference.material.dispose();
+    }
   });
 
   it("detects whether the framebuffer is multisampled", () => {

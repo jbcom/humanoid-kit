@@ -91,7 +91,6 @@ import {
 import { EyeMaterial } from "../render/eyeMaterial.ts";
 import {
   HairMaterial,
-  isMultisampled,
   setHairOcclusionAttribute,
   setHairStrandAttributes,
 } from "../render/hairMaterial.ts";
@@ -748,7 +747,6 @@ function HairMesh({
   geometry,
   skeleton,
   colour,
-  multisampled,
   visible,
   report,
   shape,
@@ -760,7 +758,6 @@ function HairMesh({
   geometry: BufferGeometry;
   skeleton: Skeleton;
   colour: HairColour;
-  multisampled: boolean;
   visible: boolean;
   report: (e: Error) => void;
   shape: object;
@@ -787,7 +784,6 @@ function HairMesh({
     material.setWhite(white, { eumelanin, pheomelanin, grey, override });
   }, [material, eumelanin, pheomelanin, grey, overrideKey, white]);
   useEffect(() => material.setStrand(topology.strand), [material, topology]);
-  useEffect(() => material.setMultisampled(multisampled), [material, multisampled]);
   useEffect(() => () => material.dispose(), [material]);
   return (
     <SkinnedPart
@@ -1215,8 +1211,6 @@ export function Humanoid({
   const [facialHair, setFacialHair] = useState<
     { topology: HairTopology; geometry: BufferGeometry }[]
   >([]);
-  // Alpha-to-coverage needs a multisampled framebuffer; hair falls back to a plain alpha test.
-  const multisampled = useThree((s) => isMultisampled(s.gl.getContext()));
   const invalidate = useThree((s) => s.invalidate);
   /** Which style's scalp each body geometry holds (null: none), so it is written when it changes. */
   const scalpOf = useRef(new WeakMap<BufferGeometry, string | null>());
@@ -1987,7 +1981,6 @@ export function Humanoid({
                 geometry={hair.geometry}
                 skeleton={rig.skeleton}
                 colour={wornColour}
-                multisampled={multisampled}
                 visible={shown}
                 report={report}
                 shape={shape}
@@ -2015,7 +2008,6 @@ export function Humanoid({
                 geometry={facial.geometry}
                 skeleton={rig.skeleton}
                 colour={facialHairColour(recipe, facial.topology.id)}
-                multisampled={multisampled}
                 visible={shown}
                 report={report}
                 shape={shape}
