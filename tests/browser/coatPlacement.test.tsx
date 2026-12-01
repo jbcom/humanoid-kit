@@ -29,6 +29,7 @@ import {
 } from "three";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
+import type { Evaluation } from "../../src/model/humanoidModel.ts";
 import { Humanoid, type HumanoidPose, HumanoidProvider } from "../../src/react/index.ts";
 import { createRecipe, type Recipe } from "../../src/recipe/recipe.ts";
 import { CoatMaterial } from "../../src/render/coat.ts";
@@ -73,7 +74,7 @@ function Figure({
 }: {
   recipe: Recipe;
   pose?: HumanoidPose;
-  onSettled?: () => void;
+  onSettled?: (evaluation: Evaluation) => void;
 }) {
   return (
     <HumanoidProvider client={client}>
@@ -498,12 +499,75 @@ describe("the coat on a figure", () => {
         hair: { style: null },
         facialHair: ["beard-viking"],
       });
-      const screen = await render(<Figure recipe={bearded} />);
-      await expect.poll(() => facialMesh()?.visible === true, LOAD).toBe(true);
-      const beard = facialMesh() as SkinnedMesh;
-      expect(beard.geometry.getAttribute("position").count).toBe(6557);
-      await screen.rerender(<Figure recipe={createRecipe({ hair: { style: null } })} />);
-      await expect.poll(() => facialMesh()).toBeNull();
+      const removed = createRecipe({ hair: { style: null } });
+      let sequence = 0;
+      type Requested = { sequence: number; recipeKey: string };
+      const evaluated = new WeakMap<Evaluation, Requested>();
+      const settled: Array<Requested & { evaluation: Evaluation }> = [];
+      const unknown: Evaluation[] = [];
+      const evaluate = client.evaluate;
+      // Preserve the real evaluation and its identity; record which recipe and
+      // request produced the object later delivered to onSettled.
+      client.evaluate = (...args) => {
+        const requested = { sequence: ++sequence, recipeKey: JSON.stringify(args[0]) };
+        return evaluate.apply(client, args).then((evaluation) => {
+          evaluated.set(evaluation, requested);
+          return evaluation;
+        });
+      };
+      const onSettled = (evaluation: Evaluation) => {
+        const requested = evaluated.get(evaluation);
+        if (requested) settled.push({ ...requested, evaluation });
+        else unknown.push(evaluation);
+      };
+      const waitForRecipe = async (recipe: Recipe, after: number): Promise<Evaluation> => {
+        const key = JSON.stringify(recipe);
+        const selected = () =>
+          settled.find((event) => event.sequence > after && event.recipeKey === key);
+        await expect.poll(() => selected() !== undefined, LOAD).toBe(true);
+        expect(unknown).toEqual([]);
+        const event = selected();
+        if (!event) throw new Error("The selected beard recipe has no settled evaluation");
+        return event.evaluation;
+      };
+      try {
+        const screen = await render(<Figure recipe={bearded} onSettled={onSettled} />);
+        try {
+          const shown = await waitForRecipe(bearded, 0);
+          expect(shown.facialHair.map((hair) => hair.id)).toEqual(["beard-viking"]);
+          const topology = client.hairTopology("beard-viking");
+          const worn = shown.facialHair[0];
+          if (!topology || !worn)
+            throw new Error("The selected Viking beard has no render topology");
+          expect(topology.id).toBe("beard-viking");
+          expect(topology.kind).toBe("facial");
+          // The pack's 6557 control vertices become 18343 UV-split render vertices
+          // at this fixture's subdivision 1. Pin that variant, not the source cage.
+          expect(topology.vertexCount).toBe(18343);
+          expect(topology.index.length).toBe(68184);
+          expect(facialMesh()?.visible).toBe(true);
+          const beard = facialMesh() as SkinnedMesh;
+          expect(beard.geometry.getAttribute("position").count).toBe(topology.vertexCount);
+          expectSameArray(beard.geometry.index?.array ?? [], topology.index, {
+            what: "Viking beard subdivision-one source indices",
+          });
+          expectSameArray(beard.geometry.getAttribute("uv").array, topology.uvs, {
+            what: "Viking beard subdivision-one source UVs",
+          });
+          expectSameArray(beard.geometry.getAttribute("position").array, worn.positions, {
+            what: "Viking beard settled evaluated positions",
+          });
+          const before = sequence;
+          await screen.rerender(<Figure recipe={removed} onSettled={onSettled} />);
+          const cleared = await waitForRecipe(removed, before);
+          expect(cleared.facialHair).toEqual([]);
+          expect(facialMesh()).toBeNull();
+        } finally {
+          await screen.unmount();
+        }
+      } finally {
+        client.evaluate = evaluate;
+      }
     },
     LOAD.timeout,
   );
