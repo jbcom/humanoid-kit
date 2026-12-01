@@ -12,6 +12,7 @@ import {
 import { afterAll, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import type { Evaluation } from "../../src/model/humanoidModel.ts";
 import {
   Humanoid,
   HumanoidProvider,
@@ -40,6 +41,43 @@ const client = inlineWorkerClient(
   { subdivision: 0 },
   { hair: true, onRequest: (request) => requests.push(request) },
 );
+// Observe the actual promise that Humanoid consumes. A current React closure
+// alone cannot identify a delayed settlement from an earlier recipe.
+interface RecipeEvaluation {
+  readonly sequence: number;
+  readonly recipeKey: string;
+}
+let evaluationSequence = 0;
+const evaluatedRecipes = new WeakMap<Evaluation, RecipeEvaluation>();
+const settledRecipes: RecipeEvaluation[] = [];
+const unknownSettlements: Evaluation[] = [];
+const evaluate = client.evaluate.bind(client);
+client.evaluate = (...args) => {
+  const requested = { sequence: ++evaluationSequence, recipeKey: JSON.stringify(args[0]) };
+  return evaluate(...args).then((evaluation) => {
+    evaluatedRecipes.set(evaluation, requested);
+    return evaluation;
+  });
+};
+
+async function waitForRecipe(recipe: Recipe, afterSequence: number): Promise<void> {
+  const key = JSON.stringify(recipe);
+  await expect
+    .poll(
+      () =>
+        settledRecipes.some((entry) => entry.sequence > afterSequence && entry.recipeKey === key),
+      { timeout: 60_000, message: "The selected recipe's own evaluation must settle" },
+    )
+    .toBe(true);
+  expect(unknownSettlements).toEqual([]);
+}
+
+async function changeAndSettle(recipe: Recipe): Promise<void> {
+  const before = evaluationSequence;
+  changeRecipe(recipe);
+  await waitForRecipe(recipe, before);
+}
+
 afterAll(() => client.dispose());
 const baseline = createRecipe({
   hair: { style: "short02", brows: "eyebrow002", lashes: "eyelashes03", colour: BLACK },
@@ -55,7 +93,6 @@ const independent = createRecipe({
 let group: Group | null = null;
 let changeRecipe: (recipe: Recipe) => void;
 let changeYaw: (yaw: number) => void;
-let settled = 0;
 let portraitCentre: Vector3 | null = null;
 function Aim({ yaw }: { yaw: number }) {
   const camera = useThree((state) => state.camera) as PerspectiveCamera;
@@ -88,8 +125,10 @@ function Fixture() {
           group = value;
         }}
         recipe={recipe}
-        onSettled={() => {
-          settled++;
+        onSettled={(evaluation) => {
+          const requested = evaluatedRecipes.get(evaluation);
+          if (requested) settledRecipes.push(requested);
+          else unknownSettlements.push(evaluation);
         }}
       />
     </Canvas>
@@ -125,8 +164,8 @@ it("routes independent colours through the actual live Humanoid worker path with
       <Fixture />
     </HumanoidProvider>,
   );
-  await expect.poll(() => settled, { timeout: 60_000 }).toBeGreaterThan(0);
-  await expect.poll(() => tint(BEARD)).toEqual(expected(BLACK));
+  await waitForRecipe(baseline, 0);
+  expect(tint(BEARD)).toEqual(expected(BLACK));
   const portraitBounds = new Box3();
   for (const id of ["short02", BEARD, MOUSTACHE]) {
     const part = mesh(id);
@@ -149,11 +188,9 @@ it("routes independent colours through the actual live Humanoid worker path with
       },
     ]),
   );
-  const before = settled;
-  changeRecipe(independent);
-  await expect.poll(() => settled, { timeout: 60_000 }).toBeGreaterThan(before);
-  await expect.poll(() => tint(BEARD)).toEqual(expected(HAIR_COLOURS.white as HairColour));
-  await expect.poll(() => tint(MOUSTACHE)).toEqual(expected(HAIR_COLOURS.red as HairColour));
+  await changeAndSettle(independent);
+  expect(tint(BEARD)).toEqual(expected(HAIR_COLOURS.white as HairColour));
+  expect(tint(MOUSTACHE)).toEqual(expected(HAIR_COLOURS.red as HairColour));
   expect(
     requests.some(
       (request) =>
@@ -187,16 +224,16 @@ it("routes independent colours through the actual live Humanoid worker path with
       );
       await page.screenshot({ path: `../../test-results/facial-colour-live/${view}.png` });
     }
-  changeRecipe(
+  await changeAndSettle(
     createRecipe({
       ...independent,
       facialHairColour: { ...independent.facialHairColour, [BEARD]: BLACK },
     }),
   );
-  await expect.poll(() => tint(BEARD)).toEqual(expected(BLACK));
+  expect(tint(BEARD)).toEqual(expected(BLACK));
   expect(tint(MOUSTACHE)).toEqual(expected(HAIR_COLOURS.red as HairColour));
-  changeRecipe(baseline);
-  await expect.poll(() => tint(MOUSTACHE)).toEqual(expected(BLACK));
+  await changeAndSettle(baseline);
+  expect(tint(MOUSTACHE)).toEqual(expected(BLACK));
   expect(tint(BEARD)).toEqual(original.get(BEARD)?.colour);
   await screen.unmount();
 }, 120_000);
