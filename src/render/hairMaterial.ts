@@ -6,7 +6,7 @@
  * - **Colour** is the strand map (the atlas's luminance, normalised to a fixed
  *   mean) times the recipe's pigment colour (`hairTint`), so every style takes
  *   every colour, from black to platinum, with the strands' own structure.
- * - **Edges** are alpha-to-coverage when the canvas is multisampled: the cards'
+ * - **Edges** are alpha-to-coverage when the current draw target is multisampled: the cards'
  *   cut-outs are smooth and write depth, so hair needs no sorting and never
  *   shows the halos blending leaves at overlapping cards. Without MSAA the same
  *   cards render with a plain alpha test (hard edges, still correct).
@@ -46,6 +46,8 @@ import {
   Vector3,
   Vector4,
   type WebGLProgramParametersWithUniforms,
+  type WebGLRenderer,
+  type WebGLRenderTarget,
 } from "three";
 import { type HairColour, hairTint } from "../surface/hairTone.ts";
 import { patchOcclusionFragment } from "./occlusion.ts";
@@ -376,14 +378,27 @@ export class HairMaterial extends MeshPhysicalMaterial {
       HAIR_ROUGHNESS.fluffy + (HAIR_ROUGHNESS.combed - HAIR_ROUGHNESS.fluffy) * strand.coherence;
   }
 
+  /** An explicit choice for analytic material tests; figures follow their actual draw target. */
+  private multisampledOverride: boolean | null = null;
+
   /**
-   * Chooses how the cut-outs' edges are drawn: alpha-to-coverage on a
-   * multisampled target, a plain alpha test otherwise.
+   * Pins the cut-out mode for a material measurement; null restores target-aware
+   * selection. Normal figures leave this unset, including inside a composer.
    */
-  setMultisampled(multisampled: boolean): void {
+  setMultisampled(multisampled: boolean | null): void {
+    this.multisampledOverride = multisampled;
+    if (multisampled !== null) this.updateCoverage(multisampled);
+  }
+
+  private updateCoverage(multisampled: boolean): void {
     if (this.alphaToCoverage === multisampled) return;
     this.alphaToCoverage = multisampled;
     this.needsUpdate = true;
+  }
+
+  /** Three binds the target before this hook and chooses the material program after it. */
+  override onBeforeRender(renderer: WebGLRenderer): void {
+    this.updateCoverage(this.multisampledOverride ?? renderingMultisampled(renderer));
   }
 
   override onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
@@ -551,4 +566,41 @@ ${CELL_KEEP}`,
 /** Whether the renderer's current framebuffer is multisampled (alpha-to-coverage needs it). */
 export function isMultisampled(gl: WebGL2RenderingContext | WebGLRenderingContext): boolean {
   return (gl.getParameter(gl.SAMPLES) as number) > 1;
+}
+
+/** One actual sample read shared by all hair figures drawn into the same render binding. */
+const renderedCoverage = new WeakMap<
+  WebGLRenderer,
+  {
+    frame: number;
+    target: WebGLRenderTarget | null;
+    samples: number;
+    mip: number;
+    face: number;
+    multisampled: boolean;
+  }
+>();
+
+function renderingMultisampled(renderer: WebGLRenderer): boolean {
+  const frame = renderer.info.render.frame;
+  const target = renderer.getRenderTarget();
+  const samples = target?.samples ?? 0;
+  const mip = renderer.getActiveMipmapLevel();
+  const face = renderer.getActiveCubeFace();
+  const cached = renderedCoverage.get(renderer);
+  if (
+    cached &&
+    cached.frame === frame &&
+    cached.target === target &&
+    cached.samples === samples &&
+    cached.mip === mip &&
+    cached.face === face
+  ) {
+    return cached.multisampled;
+  }
+  // Read the bound framebuffer, not the canvas request or the target's requested
+  // samples: a composer or an unsupported format can have fewer actual samples.
+  const multisampled = isMultisampled(renderer.getContext());
+  renderedCoverage.set(renderer, { frame, target, samples, mip, face, multisampled });
+  return multisampled;
 }
