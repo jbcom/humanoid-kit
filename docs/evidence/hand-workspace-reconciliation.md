@@ -91,3 +91,11 @@ This trial does not repair or qualify the separate reservoir generator,
 self-contact, drill, surface-manifest, animation or full-suite duration failures.
 There was no browser, heavy job, service change, push, package publication or
 consumer-game edit in this lane.
+
+## Native rendering confirmation
+
+The exact source `8f0b130f` passed all 18 Chromium cases in the presence and
+React interaction files on the Mac Metal profile. Both files passed in
+17.61 seconds with zero skips. Evidence is under
+`/tmp/hk-hand-workspace-reconcile/.heavy-slot/remote-artifacts/render-27d2040426e842cb8b1f35406491366c`.
+The complete hosted gate remains required.
