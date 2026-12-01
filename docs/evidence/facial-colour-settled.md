@@ -48,9 +48,10 @@ never settles, or settles with incorrect color, this candidate still fails.
 ## Qualification boundary
 
 Full TypeScript and focused Biome checks pass. The nine existing CPU
-facial-color tests also pass. This lane ran no browser, audio or heavy-slot
-job. Source inspection verifies object identity through the evaluation and
-settlement callbacks; that is not a replacement for running this candidate.
+facial-color tests also pass. Commit `231eb6d3` passed the live-worker test
+in silent Chromium on the governed Metal render pool, with one browser case
+passed and zero skipped. The slot receipt is
+`render-c466b6be288244b0bb47aa491df5040e`.
 
 The required owning-operator command, within the governed silent browser lane,
 is:
